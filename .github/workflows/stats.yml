@@ -7,6 +7,12 @@ on:
   schedule:
     - cron: "17 22 * * *" # daily, ~05:17 WIB
   workflow_dispatch:
+    inputs:
+      runner:
+        description: "Where to run (use 'github' only if the home device is down)"
+        type: choice
+        options: [self-hosted, github]
+        default: self-hosted
   push:
     branches: [main]
     paths:
@@ -30,7 +36,12 @@ env:
 
 jobs:
   refresh:
-    runs-on: ubuntu-latest
+    # Runs on the always-on home device (self-hosted runner labelled
+    # `always-on`, see docs/self-hosted-runner.md). Scheduled and push runs
+    # always go there; a manual run can opt into a GitHub-hosted machine.
+    if: github.repository == 'syahronirizki/syahronirizki'
+    runs-on: ${{ inputs.runner == 'github' && 'ubuntu-latest' || fromJSON('["self-hosted","always-on"]') }}
+    timeout-minutes: 15
     steps:
       - name: Require METRICS_TOKEN
         id: gate
@@ -45,10 +56,11 @@ jobs:
       - uses: actions/checkout@v4
         if: steps.gate.outputs.ready == 'true'
 
-      - uses: actions/setup-python@v5
+      # The script is stdlib-only, so the device's own python3 is enough —
+      # no setup-python toolcache to maintain on the self-hosted machine.
+      - name: Check python3
         if: steps.gate.outputs.ready == 'true'
-        with:
-          python-version: "3.12"
+        run: python3 --version
 
       - name: Verify streak maths
         if: steps.gate.outputs.ready == 'true'

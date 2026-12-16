@@ -1,0 +1,74 @@
+name: CI
+
+# Checks every push on the always-on home device (self-hosted runner labelled
+# `always-on`, see docs/self-hosted-runner.md).
+#
+# Deliberately no `pull_request` trigger: this repo is public, and a PR from a
+# fork would run its own code on the home machine. Keep it push-only.
+
+on:
+  push:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: "Where to run (use 'github' only if the home device is down)"
+        type: choice
+        options: [self-hosted, github]
+        default: self-hosted
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    if: github.repository == 'syahronirizki/syahronirizki'
+    runs-on: ${{ inputs.runner == 'github' && 'ubuntu-latest' || fromJSON('["self-hosted","always-on"]') }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Runner info
+        run: |
+          echo "runner: $RUNNER_NAME ($RUNNER_OS/$RUNNER_ARCH)"
+          python3 --version
+
+      - name: Compile script
+        run: python3 -m py_compile scripts/gen_stats.py
+
+      - name: Verify streak maths
+        run: python3 scripts/gen_stats.py --selfcheck
+
+      - name: SVGs are well-formed
+        run: |
+          python3 - <<'EOF'
+          import sys, xml.etree.ElementTree as ET
+          from pathlib import Path
+          bad = 0
+          for f in sorted(Path("assets").glob("*.svg")):
+              try:
+                  ET.parse(f)
+                  print(f"ok   {f}")
+              except ET.ParseError as e:
+                  print(f"::error file={f}::{e}")
+                  bad += 1
+          sys.exit(bad)
+          EOF
+
+      - name: README image links resolve
+        run: |
+          python3 - <<'EOF'
+          import re, sys
+          from pathlib import Path
+          text = Path("README.md").read_text(encoding="utf-8")
+          refs = set(re.findall(r'src="((?!https?:)[^"]+)"', text))
+          refs |= set(re.findall(r'\]\(((?!https?:|#)[^)\s]+)\)', text))
+          missing = [r for r in sorted(refs) if not Path(r).exists()]
+          for r in missing:
+              print(f"::error file=README.md::missing local link {r}")
+          print(f"checked {len(refs)} local links, {len(missing)} missing")
+          sys.exit(1 if missing else 0)
+          EOF
