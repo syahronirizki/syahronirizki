@@ -35,6 +35,22 @@ query($login: String!) {
     contributionsCollection {
       totalPullRequestContributions
       restrictedContributionsCount
+      commitContributionsByRepository(maxRepositories: 100) {
+        repository { isPrivate }
+        contributions { totalCount }
+      }
+      issueContributionsByRepository(maxRepositories: 100) {
+        repository { isPrivate }
+        contributions { totalCount }
+      }
+      pullRequestContributionsByRepository(maxRepositories: 100) {
+        repository { isPrivate }
+        contributions { totalCount }
+      }
+      pullRequestReviewContributionsByRepository(maxRepositories: 100) {
+        repository { isPrivate }
+        contributions { totalCount }
+      }
       contributionCalendar {
         totalContributions
         weeks { contributionDays { date contributionCount } }
@@ -121,6 +137,22 @@ def streaks(days):
     return current, longest
 
 
+def private_total(contrib):
+    """Private contributions, whether or not the token can see the repos.
+
+    restrictedContributionsCount only counts what the token can NOT see, so
+    with the account owner's own PAT it is always 0. Add the private repos the
+    token does see.
+    """
+    visible = sum(
+        entry["contributions"]["totalCount"]
+        for kind in ("commit", "issue", "pullRequest", "pullRequestReview")
+        for entry in contrib[f"{kind}ContributionsByRepository"]
+        if entry["repository"]["isPrivate"]
+    )
+    return contrib["restrictedContributionsCount"] + visible
+
+
 def collect(user):
     contrib = user["contributionsCollection"]
     cal = contrib["contributionCalendar"]
@@ -142,7 +174,7 @@ def collect(user):
 
     return {
         "contributions": cal["totalContributions"],
-        "private": contrib["restrictedContributionsCount"],
+        "private": private_total(contrib),
         "prs": contrib["totalPullRequestContributions"],
         "current": current,
         "longest": longest,
@@ -245,7 +277,7 @@ def main():
 
 
 def _selfcheck():
-    """Streak maths is the only non-obvious logic here; pin it."""
+    """Pin the non-obvious logic: streaks and the private count."""
     today = date.today()
 
     def mk(offset, n):
@@ -262,6 +294,21 @@ def _selfcheck():
     assert streaks([mk(0, 1), mk(1, 0), mk(2, 1), mk(3, 1), mk(4, 1)]) == (1, 3)
     # No contributions at all.
     assert streaks([mk(0, 0), mk(1, 0)]) == (0, 0)
+
+    def repo(private, n):
+        return {"repository": {"isPrivate": private}, "contributions": {"totalCount": n}}
+
+    contrib = {
+        "restrictedContributionsCount": 0,
+        "commitContributionsByRepository": [repo(True, 40), repo(False, 7)],
+        "issueContributionsByRepository": [repo(True, 1)],
+        "pullRequestContributionsByRepository": [repo(True, 5), repo(False, 2)],
+        "pullRequestReviewContributionsByRepository": [],
+    }
+    # Owner's token: nothing is restricted, private repos still count.
+    assert private_total(contrib) == 46
+    # Contributions hidden from the token are added on top.
+    assert private_total({**contrib, "restrictedContributionsCount": 10}) == 56
     print("selfcheck ok")
 
 
